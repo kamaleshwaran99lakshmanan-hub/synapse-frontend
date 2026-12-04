@@ -11,7 +11,13 @@ import { useNavigate } from 'react-router-dom';
 
 const MAX_RETRIES = 6; // about a minute of waiting
 
-type Driver = { feature?: string; label?: string; direction?: string };
+type Driver = {
+  feature?: string;
+  label?: string;
+  direction?: string;
+  value?: number | null;
+  display_value?: string | null;
+};
 
 const TIER_CLASS: Record<string, string> = {
   Low: "risk-low",
@@ -193,7 +199,8 @@ try {
                     const direction = DIRECTIONS[driver.direction ?? ""] ?? UNKNOWN_DIRECTION;
                     return (
                       <li key={driver.feature ?? index}>
-                        <span>{driver.label || driver.feature}</span>
+                        <span className="driver-name">{driver.label || driver.feature}</span>
+                        <strong className="driver-value">{driver.display_value ?? driver.value ?? "N/A"}</strong>
                         <span className={`badge ${direction.className}`}>{direction.text}</span>
                       </li>
                     );
