@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Header from '../components/Header';
 import '../App.css';
 import { DriverImpact, FilingInfo, RiskTrajectory, type Driver } from '../components/RiskCharts';
+import { RankingSections, timeAgo, toCompany, useComparisons, useRankings, type Company } from '../components/Rankings';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -29,9 +30,55 @@ export default function Dashboard() {
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
   const retryTimer = useRef<number | undefined>(undefined);
+  // Bumped whenever the view changes, so a late response can't replace it
+  const requestId = useRef(0);
+  // Set while the shown result came from the rankings cache
+  const [cached, setCached] = useState<Company | null>(null);
+  const rankings = useRankings();
+  const comparisons = useComparisons();
 
   // Cancel a pending retry when leaving the page
   useEffect(() => () => window.clearTimeout(retryTimer.current), []);
+
+  const cancelSearch = () => {
+    requestId.current += 1;
+    window.clearTimeout(retryTimer.current);
+    setLoading(false);
+    setError("");
+  };
+
+  const openCached = (item: Company) => {
+    setCompany(item.ticker);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // Without a cached response there is nothing to draw, so fetch it
+    if (!item.prediction) {
+      runSearch(item.ticker);
+      return;
+    }
+    cancelSearch();
+    setResult(item.prediction);
+    setCached(item);
+  };
+
+  const backToRankings = () => {
+    cancelSearch();
+    setResult(null);
+    setCached(null);
+  };
+
+  const addByTicker = async (ticker: string) => {
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/prediction/${encodeURIComponent(ticker)}`);
+      if (response.status === 503) return "The AI Engine is starting. Try again in a minute.";
+      if (!response.ok) return `Could not add ${ticker}.`;
+      const item = toCompany(await response.json(), new Date().toISOString());
+      if (!item) return `Could not add ${ticker}.`;
+      comparisons.add(item);
+      return null;
+    } catch {
+      return "Network error. Please try again.";
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -39,27 +86,26 @@ export default function Dashboard() {
   };
 
   // --- API Fetch Function ---
-const handleSearch = async (
-  e?: React.FormEvent,
-  retryCount = 0
-) => {
-  if (e) e.preventDefault();
-
-  if (!company.trim()) return;
-
-  // Only show loading on first request
-  if (retryCount === 0) {
-    setLoading(true);
-    setError("");
-    setResult(null);
-  }
+  // keepResult leaves the cached card on screen while a live refresh runs
+  const runSearch = async (ticker: string, keepResult = false, retryCount = 0) => {
+    // Only show loading on first request
+    if (retryCount === 0) {
+      cancelSearch();
+      setLoading(true);
+      if (!keepResult) {
+        setResult(null);
+        setCached(null);
+      }
+    }
+    const id = requestId.current;
 
 try {
   const response = await fetch(
     `${import.meta.env.VITE_API_URL}/api/prediction/${encodeURIComponent(
-      company
+      ticker
     )}`
   );
+  if (id !== requestId.current) return;
 
   // 503 means the AI engine is still waking up, so retry a limited number of times
   if (response.status === 503 && retryCount < MAX_RETRIES) {
@@ -68,7 +114,7 @@ try {
     );
 
     retryTimer.current = window.setTimeout(() => {
-      handleSearch(undefined, retryCount + 1);
+      runSearch(ticker, keepResult, retryCount + 1);
     }, 10000);
 
     return;
@@ -77,6 +123,7 @@ try {
   if (!response.ok) {
     // The ML engine explains its errors as { detail: { code, message } }
     const body = await response.json().catch(() => null);
+    if (id !== requestId.current) return;
     const message =
       typeof body?.detail?.message === "string" ? body.detail.message : "";
     setLoading(false);
@@ -85,23 +132,31 @@ try {
         (response.status === 503
           ? "The AI Engine did not start in time. Please try again."
           : response.status === 404
-          ? `No data found for ${company}.`
+          ? `No data found for ${ticker}.`
           : `Search failed (error ${response.status}). Please try again.`)
     );
     return;
   }
 
   const data = await response.json();
+  if (id !== requestId.current) return;
 
   // Success
   setResult(data);
+  setCached(null);
   setError("");
   setLoading(false);
 } catch (err: any) {
+  if (id !== requestId.current) return;
   setLoading(false);
   setError(err.message || "Something went wrong.");
 }
-};
+  };
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (company.trim()) runSearch(company.trim());
+  };
  
   const tier: string | undefined = TIER_CLASS[result?.risk_tier] ? result.risk_tier : undefined;
   const riskClass = tier ? TIER_CLASS[tier] : "risk-unknown";
@@ -154,6 +209,27 @@ try {
 
           {/* --- ML PREDICTION RESULTS --- */}
           {result && (
+            <div className="result-toolbar">
+              <button type="button" onClick={backToRankings}>← Rankings</button>
+              <div>
+                {cached && <span>{timeAgo(cached.updatedAt) ?? "Cached result"}</span>}
+                <button type="button" disabled={loading} onClick={() => runSearch(result.ticker || company, true)}>
+                  {loading ? "Refreshing…" : "Refresh live"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = toCompany(result, cached?.updatedAt ?? new Date().toISOString());
+                    if (item) comparisons.add(item);
+                  }}
+                  disabled={!result.ticker || comparisons.added.some((c) => c.ticker === result.ticker)}
+                >
+                  {comparisons.added.some((c) => c.ticker === result.ticker) ? "In comparisons" : "+ Compare"}
+                </button>
+              </div>
+            </div>
+          )}
+          {result && (
             <section className={`card result-card ${riskClass}`}>
               <div className="result-header">
                 <div>
@@ -202,39 +278,14 @@ try {
             </section>
           )}
 
-          {/* --- EXISTING STATIC CONTENT (Hides when a result is shown) --- */}
+          {/* --- RANKINGS (hidden while a result is shown) --- */}
           {!result && (
-            <>
-              <section className="companies-split-grid">
-                <div className="category-column safe-column">
-                  <h2>🛡️ Top Safe Companies</h2>
-                  <div className="card feature-card safe-feature placeholder">No data yet</div>
-                  <div className="small-cards-grid">
-                    <div className="card small-card placeholder">No data yet</div>
-                    <div className="card small-card placeholder">No data yet</div>
-                  </div>
-                </div>
-                <div className="category-column volatile-column">
-                  <h2>⚠️ Top Volatile Companies</h2>
-                  <div className="card feature-card volatile-feature placeholder">No data yet</div>
-                  <div className="small-cards-grid">
-                    <div className="card small-card placeholder">No data yet</div>
-                    <div className="card small-card placeholder">No data yet</div>
-                  </div>
-                </div>
-              </section>
-
-              <section className="comparisons-section">
-                <h2>Top Compared Companies</h2>
-                <div className="comparisons-grid">
-                  <div className="card comparison-card placeholder">No data yet</div>
-                  <div className="card comparison-card placeholder">No data yet</div>
-                  <div className="card add-comparison-card">
-                    <button>+ Add Comparison</button>
-                  </div>
-                </div>
-              </section>
-            </>
+            <RankingSections
+              rankings={rankings}
+              comparisons={comparisons}
+              onOpen={openCached}
+              onAdd={addByTicker}
+            />
           )}
 
         </main>

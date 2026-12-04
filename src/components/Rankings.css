@@ -1,0 +1,18 @@
+.company-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: 0; text-align: center; color: var(--text); cursor: pointer; }
+.company-card:hover { border-color: var(--brand); }
+.company-name { max-width: 100%; font-weight: 600; color: var(--text-h); overflow-wrap: anywhere; }
+.company-ticker { font-size: 12px; color: var(--muted); }
+.company-card strong { font-size: 24px; color: var(--text-h); }
+.company-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.tier-badge, .avg-tag { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.tier-badge { background: var(--risk-soft); color: var(--risk); }
+.avg-tag { background: var(--surface); border: 1px solid var(--border); }
+.added-card { position: relative; display: flex; }
+.remove-card { position: absolute; top: 8px; right: 10px; border: none; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
+.add-comparison-card form { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.add-comparison-card input { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.add-comparison-card p { width: 100%; text-align: center; font-size: 13px; color: var(--danger); }
+.result-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; max-width: 800px; margin: 0 auto 12px; font-size: 13px; color: var(--muted); }
+.result-toolbar button { border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; background: var(--surface); color: var(--brand-dark); font-weight: 600; cursor: pointer; }
+.result-toolbar button:disabled { opacity: 0.6; cursor: wait; }
+.result-toolbar div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
