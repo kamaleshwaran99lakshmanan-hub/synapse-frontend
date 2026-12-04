@@ -18,8 +18,6 @@ export type Benchmark = {
   relative_to_avg?: unknown;
 };
 
-export type Searched = { id: string; name: string; probability: number; tier?: string };
-
 // Used only when the API sends no benchmark. Cutoffs match the v2_180d model metadata.
 const FALLBACK_CUTOFFS = [0.0156, 0.0255, 0.0474];
 const FALLBACK_BASE_RATE = 0.039;
@@ -28,32 +26,42 @@ const ZONES = ["Low", "Moderate", "Elevated", "High"];
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const pct = (p: number) => `${(p * 100).toFixed(1)}%`;
 
-// Accepts [x, y] pairs or { x | probability, y | density | count } objects
-function curvePoints(raw: unknown): [number, number][] {
+type Point = { quarter: string; date: string | null; probability: number; tier: string | null; time: number };
+
+// Past filings from response.history, oldest first. Malformed entries are skipped.
+function pastPoints(raw: unknown, presentDate: unknown): Point[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((point): [unknown, unknown] =>
-      Array.isArray(point)
-        ? [point[0], point[1]]
-        : [point?.x ?? point?.probability, point?.y ?? point?.density ?? point?.count]
-    )
-    .filter((p): p is [number, number] => isNum(p[0]) && isNum(p[1]) && p[0] >= 0 && p[1] >= 0)
-    .sort((a, b) => a[0] - b[0]);
+    .map((item): Point => {
+      const date: string | null = item?.as_of_filing_date ?? item?.filing_date ?? null;
+      const time = date ? Date.parse(date) : NaN;
+      const month = Number.isNaN(time)
+        ? null
+        : new Date(time).toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
+      return {
+        quarter: item?.quarter ?? item?.fiscal_quarter ?? month ?? "Earlier",
+        date,
+        probability: item?.probability_180d ?? item?.probability,
+        tier: item?.risk_tier ?? null,
+        time,
+      };
+    })
+    .filter((p) => isNum(p.probability) && p.probability >= 0 && p.probability <= 1 && !(p.date && p.date === presentDate))
+    .sort((a, b) => (a.time || 0) - (b.time || 0));
 }
 
-type LandscapeProps = {
-  current: Searched;
-  history: Searched[];
+type TrajectoryProps = {
+  probability: number;
+  tier?: string;
+  filingDate?: string | null;
+  history?: unknown;
   benchmark?: Benchmark | null;
-  percentile?: unknown;
-  relativeToAvg?: unknown;
-  onClear: () => void;
 };
 
-export function RiskLandscape({ current, history, benchmark, percentile, relativeToAvg, onClear }: LandscapeProps) {
+export function RiskTrajectory({ probability, tier, filingDate, history, benchmark }: TrajectoryProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
-  const [hovered, setHovered] = useState<Searched | null>(null);
+  const [active, setActive] = useState<number | null>(null);
 
   // Draw at the real pixel width so text stays readable on phones
   useEffect(() => {
@@ -63,136 +71,153 @@ export function RiskLandscape({ current, history, benchmark, percentile, relativ
     return () => observer.disconnect();
   }, []);
 
-  const sentCutoffs = benchmark?.tier_cutoffs;
-  const hasCutoffs = Array.isArray(sentCutoffs) && sentCutoffs.length === 3 && sentCutoffs.every(isNum);
+  // The API sends { Low: 0, Moderate, Elevated, High }: each tier's lower bound
+  const rawCutoffs = benchmark?.tier_cutoffs as Record<string, unknown> | undefined;
+  const sentCutoffs = ZONES.slice(1).map((zone) => rawCutoffs?.[zone]);
+  const hasCutoffs = sentCutoffs.every(isNum);
   const cutoffs = hasCutoffs ? (sentCutoffs as number[]) : FALLBACK_CUTOFFS;
   const sentRate = benchmark?.base_rate;
   const hasRate = isNum(sentRate) && sentRate > 0;
   const baseRate = hasRate ? sentRate : FALLBACK_BASE_RATE;
 
-  const others = history.filter((h) => h.id !== current.id);
-  const max = Math.min(1, Math.max(0.2, ...[current, ...others].map((c) => c.probability * 1.15)));
+  const earlier = pastPoints(history, filingDate);
+  const past = earlier.length >= 2 ? earlier : [];
+  const present: Point = {
+    quarter: "Present",
+    date: filingDate ?? null,
+    probability,
+    tier: tier ?? null,
+    time: filingDate ? Date.parse(filingDate) : NaN,
+  };
+  const points = [...past, present];
 
-  const height = 230;
-  const top = 38;
-  const bottom = 200;
-  const pad = 10;
-  const x = (p: number) => pad + Math.sqrt(Math.min(Math.max(p, 0), max) / max) * (width - pad * 2);
+  // Change against the filing closest to one year earlier (within about a quarter)
+  const yearAgo = present.time - 365 * 86400000;
+  const match = past
+    .filter((p) => Math.abs(p.time - yearAgo) <= 75 * 86400000)
+    .sort((a, b) => Math.abs(a.time - yearAgo) - Math.abs(b.time - yearAgo))[0];
+  const delta = match ? (probability - match.probability) * 100 : null;
 
+  const relative = isNum(benchmark?.relative_to_avg)
+    ? benchmark.relative_to_avg
+    : probability / baseRate;
+  const badge = [
+    pct(probability),
+    `${relative.toFixed(1)}x avg`,
+    isNum(benchmark?.percentile)
+      ? `Higher risk than ${Math.round(benchmark.percentile)}% of peers`
+      : "Peer percentile unavailable",
+  ].join(" · ");
+
+  const max = Math.max(0.12, ...points.map((p) => p.probability * 1.25));
+  const height = 240;
+  const left = 38;
+  const right = width - 66;
+  const top = 10;
+  const bottom = 210;
+  const x = (i: number) =>
+    points.length === 1 ? right - 10 : left + 8 + (i / (points.length - 1)) * (right - left - 18);
+  const y = (p: number) => bottom - (p / max) * (bottom - top);
   const edges = [0, ...cutoffs, max];
-  const curve = curvePoints(benchmark?.distribution_curve).filter(([p]) => p <= max);
-  const peak = Math.max(0, ...curve.map(([, y]) => y));
-  const area =
-    curve.length > 1 && peak > 0
-      ? `M${x(curve[0][0])},${bottom} ` +
-        curve.map(([p, y]) => `L${x(p)},${bottom - (y / peak) * 80}`).join(" ") +
-        ` L${x(curve[curve.length - 1][0])},${bottom} Z`
-      : null;
-
-  const relative = isNum(relativeToAvg)
-    ? `${relativeToAvg.toFixed(1)}x avg`
-    : typeof relativeToAvg === "string" && relativeToAvg
-    ? relativeToAvg
-    : `${(current.probability / baseRate).toFixed(1)}x avg`;
-  const peers = isNum(percentile) ? `Higher risk than ${Math.round(percentile)}% of peers` : null;
-
-  const pinX = x(current.probability);
-  const calloutWidth = 210;
-  const calloutX = Math.min(Math.max(pinX - calloutWidth / 2, 2), width - calloutWidth - 2);
-  const ticks = [0, 0.01, 0.05, 0.1, 0.2, max].filter(
-    (t, i, all) => t <= max && all.indexOf(t) === i && (i === 0 || x(t) - x(all[i - 1]) > 30)
-  );
+  // Horizontal control handles give a smooth line that never overshoots a value
+  const line = points
+    .map((p, i) => {
+      if (i === 0) return `M${x(0)},${y(p.probability)}`;
+      const mid = (x(i - 1) + x(i)) / 2;
+      return `C${mid},${y(points[i - 1].probability)} ${mid},${y(p.probability)} ${x(i)},${y(p.probability)}`;
+    })
+    .join(" ");
+  const labelEvery = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((right - left) / 60))));
+  const shown = active !== null ? points[active] : null;
 
   return (
-    <section className="landscape">
-      <h4>Risk landscape</h4>
+    <section className="trajectory">
+      <h4>Risk history &amp; current outlook</h4>
+      <p className="trend-badge">
+        {badge}
+        <span>
+          {delta === null
+            ? "1-year trend unavailable"
+            : `${delta > 0 ? "▲ +" : delta < 0 ? "▼ " : ""}${delta.toFixed(1)} pts vs. 1 year ago`}
+        </span>
+      </p>
+
       <div ref={box}>
         <svg
           width="100%"
           height={height}
           viewBox={`0 0 ${width} ${height}`}
           role="group"
-          aria-label={`${current.name}: ${pct(current.probability)}, market average ${pct(baseRate)}`}
+          aria-label={`6-month risk over time, currently ${pct(probability)}`}
         >
           {ZONES.map((zone, i) => {
-            const from = x(edges[i]);
-            const to = x(Math.max(edges[i], edges[i + 1]));
+            const upper = y(Math.min(edges[i + 1], max));
+            const lower = y(Math.min(edges[i], max));
             return (
               <g key={zone} className={`zone zone-${zone.toLowerCase()}`}>
-                <rect x={from} y={top} width={Math.max(0, to - from)} height={bottom - top} />
-                <text x={Math.min((from + to) / 2, width - 24)} y={i % 2 ? 30 : 14} textAnchor="middle">
+                <rect x={left} y={upper} width={right - left} height={Math.max(0, lower - upper)} />
+                <text x={right + 6} y={(upper + lower) / 2 + 4}>
                   {zone}
                 </text>
               </g>
             );
           })}
-          {area && <path className="curve" d={area} />}
+          {[0, max / 2, max].map((t) => (
+            <text key={t} className="axis" x={left - 6} y={y(t) + 4} textAnchor="end">
+              {Math.round(t * 100)}%
+            </text>
+          ))}
 
-          <line className="average" x1={x(baseRate)} x2={x(baseRate)} y1={top} y2={bottom} />
-          <text className="axis" x={x(baseRate) + 5} y={bottom - 8}>
-            Market avg {pct(baseRate)}
+          <line className="average" x1={left} x2={right} y1={y(baseRate)} y2={y(baseRate)} />
+          <text className="axis" x={left + 4} y={y(baseRate) - 5}>
+            Tech Avg {pct(baseRate)}
           </text>
 
-          {ticks.map((t) => (
-            <text key={t} className="axis" x={x(t)} y={bottom + 18} textAnchor={t === 0 ? "start" : t === max ? "end" : "middle"}>
-              {+(t * 100).toFixed(1)}%
-            </text>
-          ))}
-
-          <line className="pin-stem" x1={pinX} x2={pinX} y1={102} y2={150} />
-          <circle className="pin" cx={pinX} cy={150} r={9} />
-          <g className="callout">
-            <rect x={calloutX} y={46} width={calloutWidth} height={56} rx={8} />
-            <text x={calloutX + calloutWidth / 2} y={65} textAnchor="middle" className="callout-main">
-              {pct(current.probability)} · {relative}
-            </text>
-            <text x={calloutX + calloutWidth / 2} y={83} textAnchor="middle">
-              {peers ?? "Peer percentile unavailable"}
-            </text>
-            <text x={calloutX + calloutWidth / 2} y={97} textAnchor="middle" className="callout-name">
-              {current.name.slice(0, 30)}
-            </text>
-          </g>
-
-          {others.map((other) => (
-            <circle
-              key={other.id}
-              className="peer-dot"
-              cx={x(other.probability)}
-              cy={168}
-              r={7}
-              tabIndex={0}
-              aria-label={`${other.name}: ${pct(other.probability)}`}
-              onMouseEnter={() => setHovered(other)}
-              onMouseLeave={() => setHovered(null)}
-              onFocus={() => setHovered(other)}
-              onBlur={() => setHovered(null)}
-              onClick={() => setHovered(other)}
-            >
-              <title>{`${other.name}: ${pct(other.probability)}`}</title>
-            </circle>
-          ))}
+          {points.length > 1 && <path className="trend-line" d={line} />}
+          {points.map((p, i) => {
+            const isPresent = i === points.length - 1;
+            return (
+              <g key={i}>
+                <circle
+                  className={isPresent ? "pin" : "past-dot"}
+                  cx={x(i)}
+                  cy={y(p.probability)}
+                  r={isPresent ? 8 : 4}
+                />
+                <circle
+                  className="hit"
+                  cx={x(i)}
+                  cy={y(p.probability)}
+                  r={12}
+                  tabIndex={0}
+                  aria-label={`${p.quarter}: ${pct(p.probability)}`}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseLeave={() => setActive(null)}
+                  onFocus={() => setActive(i)}
+                  onBlur={() => setActive(null)}
+                  onClick={() => setActive(i)}
+                />
+                {(points.length - 1 - i) % labelEvery === 0 && (
+                  <text className="axis" x={x(i)} y={bottom + 18} textAnchor={isPresent ? "end" : "middle"}>
+                    {p.quarter}
+                  </text>
+                )}
+              </g>
+            );
+          })}
         </svg>
       </div>
 
-      {hovered && others.some((o) => o.id === hovered.id) && (
-        <p className="peer-tooltip" role="status">
-          <strong>{hovered.name}</strong>: {pct(hovered.probability)}
-          {hovered.tier ? ` · ${hovered.tier} tier` : ""}
-        </p>
+      <p className="point-tooltip" role="status">
+        {shown
+          ? `${shown.quarter} · Filed ${shown.date ?? "date unavailable"} · ${pct(shown.probability)} · ${
+              shown.tier ? `${shown.tier} tier` : "tier unavailable"
+            }`
+          : "Hover or tap a point for details."}
+      </p>
+      {past.length === 0 && (
+        <p className="chart-note">Not enough filing history to show a trend, so only the current score is plotted.</p>
       )}
-
-      {history.length > 0 && (
-        <div className="recent">
-          <span>
-            Recent: {history.map((h) => `${h.id} ${pct(h.probability)}`).join(" · ")}
-          </span>
-          <button type="button" onClick={onClear}>
-            Clear history
-          </button>
-        </div>
-      )}
-
       {(!hasCutoffs || !hasRate) && (
         <p className="chart-note">Benchmark data was not fully provided, so default reference values are shown.</p>
       )}

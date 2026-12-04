@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Header from '../components/Header';
 import '../App.css';
-import { DriverImpact, FilingInfo, RiskLandscape, type Driver, type Searched } from '../components/RiskCharts';
+import { DriverImpact, FilingInfo, RiskTrajectory, type Driver } from '../components/RiskCharts';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -28,7 +28,6 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
-  const [history, setHistory] = useState<Searched[]>([]);
   const retryTimer = useRef<number | undefined>(undefined);
 
   // Cancel a pending retry when leaving the page
@@ -96,15 +95,6 @@ try {
 
   // Success
   setResult(data);
-  if (Number.isFinite(data?.probability_180d)) {
-    const entry: Searched = {
-      id: data.ticker || data.company_name || company,
-      name: data.company_name || data.ticker || company,
-      probability: data.probability_180d,
-      tier: data.risk_tier,
-    };
-    setHistory((past) => [entry, ...past.filter((h) => h.id !== entry.id)].slice(0, 5));
-  }
   setError("");
   setLoading(false);
 } catch (err: any) {
@@ -191,18 +181,13 @@ try {
               )}
 
               {Number.isFinite(result.probability_180d) && (
-                <RiskLandscape
-                  current={{
-                    id: result.ticker || result.company_name || company,
-                    name: result.company_name || result.ticker || company,
-                    probability: result.probability_180d,
-                    tier,
-                  }}
-                  history={history}
+                <RiskTrajectory
+                  key={`${result.ticker}-${result.as_of_filing_date}`}
+                  probability={result.probability_180d}
+                  tier={tier}
+                  filingDate={result.as_of_filing_date}
+                  history={result.history}
                   benchmark={result.benchmark}
-                  percentile={result.percentile ?? result.benchmark?.percentile}
-                  relativeToAvg={result.relative_to_avg ?? result.benchmark?.relative_to_avg}
-                  onClear={() => setHistory([])}
                 />
               )}
 
