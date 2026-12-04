@@ -3,10 +3,13 @@
   description:Dashboard page for Synapse application. Displays user-specific data and allows logout.
 */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Header from '../components/Header';
+import '../App.css';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+
+const MAX_RETRIES = 6; // about a minute of waiting
 
 export default function Dashboard() {
   const { name, logout } = useAuth();
@@ -17,6 +20,10 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
+  const retryTimer = useRef<number | undefined>(undefined);
+
+  // Cancel a pending retry when leaving the page
+  useEffect(() => () => window.clearTimeout(retryTimer.current), []);
 
   const handleLogout = () => {
     logout();
@@ -46,18 +53,32 @@ try {
     )}`
   );
 
-  const data = await response.json();
+  // 503 means the AI engine is still waking up, so retry a limited number of times
+  if (response.status === 503 && retryCount < MAX_RETRIES) {
+    setError(
+      `🤖 AI Engine is starting... Retrying in 10 seconds (${retryCount + 1}/${MAX_RETRIES}).`
+    );
 
-  // Backend returned 503
-  if (!response.ok) {
-    setError("🤖 AI Engine is starting... Retrying in 10 seconds.");
-
-    setTimeout(() => {
+    retryTimer.current = window.setTimeout(() => {
       handleSearch(undefined, retryCount + 1);
     }, 10000);
 
     return;
   }
+
+  if (!response.ok) {
+    setLoading(false);
+    setError(
+      response.status === 503
+        ? "The AI Engine did not start in time. Please try again."
+        : response.status === 404
+        ? `No data found for ${company}.`
+        : `Search failed (error ${response.status}). Please try again.`
+    );
+    return;
+  }
+
+  const data = await response.json();
 
   // Success
   setResult(data);
@@ -69,23 +90,16 @@ try {
 }
 };
  
- const riskColor =
-  result?.risk_assessment === "High Risk"
-    ? "#d32f2f"
-    : result?.risk_assessment === "Medium Risk"
-    ? "#f9a825"
-    : "#2e7d32";
-
-const riskBg =
-  result?.risk_assessment === "High Risk"
-    ? "#ffebee"
-    : result?.risk_assessment === "Medium Risk"
-    ? "#fff8e1"
-    : "#e8f5e9";
+  const riskClass =
+    result?.risk_assessment === "High Risk"
+      ? "risk-high"
+      : result?.risk_assessment === "Medium Risk"
+      ? "risk-medium"
+      : "risk-low";
 
   return (
     <>
-      <div style={{ background: 'radial-gradient(circle at center, #ffffff 0%, #ffffff 100%)', minHeight: '100vh' }}>
+      <div className="dashboard-page">
         <Header 
           name={name || ""} 
           onLogout={handleLogout} 
@@ -98,147 +112,67 @@ const riskBg =
               <h1>Find safe companies to join</h1>
               <p>Real data. Real signals. No guesswork.</p>
             </div>
-            <div className="hero-search" style={{ marginTop: '20px' }}>
-              <form onSubmit={handleSearch} style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
-                <input 
-                  type="text" 
-                  placeholder="Enter Company (e.g., META, AMZN)..." 
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value.toUpperCase())}
-                  style={{ padding: '12px 20px', borderRadius: '8px', border: '1px solid #ccc', width: '300px', fontSize: '16px', textTransform: 'uppercase', color: '#333',
-    backgroundColor: '#fff' }}
-                />
-                <button 
-                  type="submit" 
-                  disabled={loading}
-                  style={{ 
-                    padding: '12px 24px', 
-                    borderRadius: '8px', 
-                    border: 'none', 
-                    backgroundColor: loading ? '#999' : '#000', 
-                    color: '#fff', 
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                    fontSize: '16px',
-                    fontWeight: 'bold'
-                  }}
-                >
-                  {loading ? "Starting AI Engine..." : "Analyze Risk"}
-                </button>
-              </form>
-            </div>
+            <form className="search-form" onSubmit={handleSearch}>
+              <input
+                type="text"
+                aria-label="Company ticker"
+                placeholder="Enter company (e.g. META, AMZN)"
+                value={company}
+                onChange={(e) => setCompany(e.target.value.toUpperCase())}
+              />
+              <button type="submit" disabled={loading}>
+                {loading ? "Starting AI Engine..." : "Analyze Risk"}
+              </button>
+            </form>
           </section>
 
           {/* --- ERROR DISPLAY --- */}
-          {error && (
-            <div style={{ maxWidth: '800px', margin: '0 auto 20px', padding: '15px', backgroundColor: '#ffebee', color: '#c62828', borderRadius: '8px', textAlign: 'center' }}>
-              {error}
-            </div>
-          )}
+          {error && <div className="alert" role="alert">{error}</div>}
 
           {/* --- ML PREDICTION RESULTS --- */}
           {result && (
-            <section style={{ maxWidth: '800px', margin: '0 auto 40px', padding: '24px', backgroundColor: '#fff', borderRadius: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #eee', paddingBottom: '16px', marginBottom: '16px' }}>
+            <section className={`card result-card ${riskClass}`}>
+              <div className="result-header">
                 <div>
-                  <h2 style={{ margin: 0, fontSize: '24px' ,color: '#333'}}>{result.company_name}</h2>
-                  <p style={{ margin: '0px 0 0', color: '#666' }}>FY: {result.fiscal_year_analyzed}</p>
+                  <h2>{result.company_name}</h2>
+                  <p>FY: {result.fiscal_year_analyzed}</p>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                 <h1
-  style={{
-    margin: 0,
-    fontSize: "32px",
-    color: riskColor,
-  }}
->
-  {(result.layoff_probability * 100).toFixed(1)}%
-</h1>
-
-<span
-  style={{
-    display: "inline-block",
-    padding: "4px 12px",
-    borderRadius: "16px",
-    fontSize: "14px",
-    fontWeight: "bold",
-    backgroundColor: riskBg,
-    color: riskColor,
-  }}
->
-  {result.risk_assessment}
-</span>
+                <div className="result-score">
+                  <strong>{(result.layoff_probability * 100).toFixed(1)}%</strong>
+                  <span className="badge">{result.risk_assessment}</span>
                 </div>
               </div>
 
-              <div>
-                <h4 style={{ marginTop: 0, marginBottom: '12px', fontSize: '16px' }}>🧠 AI Intelligence Signals</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
-                  <div style={{ padding: '12px', backgroundColor: '#f8f9fa', borderRadius: '8px', border: '1px solid #eee' }}>
-                    <p
-  style={{
-    margin: "0 0 8px",
-    fontSize: "12px",
-    color: "#666",
-    textTransform: "uppercase",
-  }}
->
-  CEO Language Signals
-</p>
+              <div className="risk-meter" aria-hidden="true">
+                <span style={{ width: `${result.layoff_probability * 100}%` }} />
+              </div>
 
-<div
-  style={{
-    display: "flex",
-    flexWrap: "wrap",
-    gap: "6px",
-  }}
->
-  {Object.entries(
-  (result.intelligence_signals.panic_word_frequencies || {}) as Record<
-    string,
-    number
-  >
-).map(([word, count]) => (
-  <span
-    key={word}
-    style={{
-      background: "#ffebee",
-      color: "#c62828",
-      padding: "4px 10px",
-      borderRadius: "999px",
-      fontSize: "13px",
-      fontWeight: 600,
-    }}
-  >
-    {word} × {count}
-  </span>
-))}
-</div>
-
-<p
-  style={{
-    marginTop: "10px",
-    fontSize: "13px",
-    color: "#666",
-  }}
->
-  Total occurrences:{" "}
-  <strong>
-    {result.intelligence_signals.ceo_panic_words}
-  </strong>
-</p>
+              <h4>🧠 AI Intelligence Signals</h4>
+              <div className="signals-grid">
+                <div className="signal">
+                  <p className="signal-label">CEO Language Signals</p>
+                  <div className="chips">
+                    {Object.entries(
+                      (result.intelligence_signals.panic_word_frequencies || {}) as Record<string, number>
+                    ).map(([word, count]) => (
+                      <span key={word} className="badge">
+                        {word} × {count}
+                      </span>
+                    ))}
                   </div>
-                  <div style={{ padding: '12px', backgroundColor: '#f8f9fa', borderRadius: '8px', border: '1px solid #eee' }}>
-                    <p style={{ margin: '0 0 4px', fontSize: '12px', color: '#666', textTransform: 'uppercase' }}>Macro Interest Rate</p>
-                    <strong style={{ fontSize: '18px', color: '#333' }}>
-                      {result.intelligence_signals.fed_interest_rate}%
-                    </strong>
-                  </div>
-                  <div style={{ padding: '12px', backgroundColor: '#f8f9fa', borderRadius: '8px', border: '1px solid #eee' }}>
-                    <p style={{ margin: '0 0 4px', fontSize: '12px', color: '#666', textTransform: 'uppercase' }}>NDX Sector Contagion</p>
-                    <strong style={{ fontSize: '18px', color: '#333' }}>
-                      {(result.intelligence_signals.nasdaq_trend * 100).toFixed(1)}%
-                    </strong>
-                  </div>
+                  <p>
+                    Total occurrences: <strong>{result.intelligence_signals.ceo_panic_words}</strong>
+                  </p>
+                </div>
+                <div className="signal">
+                  <p className="signal-label">Macro Interest Rate</p>
+                  <strong className="signal-value">{result.intelligence_signals.fed_interest_rate}%</strong>
+                </div>
+                <div className="signal">
+                  <p className="signal-label">NDX Sector Contagion</p>
+                  <strong className="signal-value">
+                    {(result.intelligence_signals.nasdaq_trend * 100).toFixed(1)}%
+                  </strong>
                 </div>
               </div>
             </section>
@@ -250,18 +184,18 @@ const riskBg =
               <section className="companies-split-grid">
                 <div className="category-column safe-column">
                   <h2>🛡️ Top Safe Companies</h2>
-                  <div className="card feature-card safe-feature"></div>
+                  <div className="card feature-card safe-feature placeholder">No data yet</div>
                   <div className="small-cards-grid">
-                    <div className="card small-card"></div>
-                    <div className="card small-card"></div>
+                    <div className="card small-card placeholder">No data yet</div>
+                    <div className="card small-card placeholder">No data yet</div>
                   </div>
                 </div>
                 <div className="category-column volatile-column">
                   <h2>⚠️ Top Volatile Companies</h2>
-                  <div className="card feature-card volatile-feature"></div>
+                  <div className="card feature-card volatile-feature placeholder">No data yet</div>
                   <div className="small-cards-grid">
-                    <div className="card small-card"></div>
-                    <div className="card small-card"></div>
+                    <div className="card small-card placeholder">No data yet</div>
+                    <div className="card small-card placeholder">No data yet</div>
                   </div>
                 </div>
               </section>
@@ -269,8 +203,8 @@ const riskBg =
               <section className="comparisons-section">
                 <h2>Top Compared Companies</h2>
                 <div className="comparisons-grid">
-                  <div className="card comparison-card"></div>
-                  <div className="card comparison-card"></div>
+                  <div className="card comparison-card placeholder">No data yet</div>
+                  <div className="card comparison-card placeholder">No data yet</div>
                   <div className="card add-comparison-card">
                     <button>+ Add Comparison</button>
                   </div>
