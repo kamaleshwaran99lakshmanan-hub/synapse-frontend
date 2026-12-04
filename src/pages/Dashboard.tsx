@@ -6,18 +6,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Header from '../components/Header';
 import '../App.css';
+import { DriverImpact, FilingInfo, RiskLandscape, type Driver, type Searched } from '../components/RiskCharts';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
 const MAX_RETRIES = 6; // about a minute of waiting
-
-type Driver = {
-  feature?: string;
-  label?: string;
-  direction?: string;
-  value?: number | null;
-  display_value?: string | null;
-};
 
 const TIER_CLASS: Record<string, string> = {
   Low: "risk-low",
@@ -25,12 +18,6 @@ const TIER_CLASS: Record<string, string> = {
   Elevated: "risk-medium",
   High: "risk-high",
 };
-
-const DIRECTIONS: Record<string, { text: string; className: string }> = {
-  "increases risk": { text: "▲ Increases risk", className: "risk-high" },
-  "lowers risk": { text: "▼ Lowers risk", className: "risk-low" },
-};
-const UNKNOWN_DIRECTION = { text: "Direction unavailable", className: "risk-unknown" };
 
 export default function Dashboard() {
   const { name, logout } = useAuth();
@@ -41,6 +28,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
+  const [history, setHistory] = useState<Searched[]>([]);
   const retryTimer = useRef<number | undefined>(undefined);
 
   // Cancel a pending retry when leaving the page
@@ -108,6 +96,15 @@ try {
 
   // Success
   setResult(data);
+  if (Number.isFinite(data?.probability_180d)) {
+    const entry: Searched = {
+      id: data.ticker || data.company_name || company,
+      name: data.company_name || data.ticker || company,
+      probability: data.probability_180d,
+      tier: data.risk_tier,
+    };
+    setHistory((past) => [entry, ...past.filter((h) => h.id !== entry.id)].slice(0, 5));
+  }
   setError("");
   setLoading(false);
 } catch (err: any) {
@@ -178,6 +175,7 @@ try {
                     6-month material restructuring / layoff risk
                     <br />
                     (SEC Form 8-K Item 2.05)
+                    <FilingInfo />
                   </p>
                   <strong>{probability}</strong>
                   <span className="badge">{tier ? `${tier} risk tier` : "Risk tier unavailable"}</span>
@@ -192,23 +190,24 @@ try {
                 </ul>
               )}
 
-              <h4>Top drivers</h4>
-              {drivers.length > 0 ? (
-                <ul className="drivers">
-                  {drivers.map((driver, index) => {
-                    const direction = DIRECTIONS[driver.direction ?? ""] ?? UNKNOWN_DIRECTION;
-                    return (
-                      <li key={driver.feature ?? index}>
-                        <span className="driver-name">{driver.label || driver.feature}</span>
-                        <strong className="driver-value">{driver.display_value ?? driver.value ?? "N/A"}</strong>
-                        <span className={`badge ${direction.className}`}>{direction.text}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p>Driver details are not available for this result.</p>
+              {Number.isFinite(result.probability_180d) && (
+                <RiskLandscape
+                  current={{
+                    id: result.ticker || result.company_name || company,
+                    name: result.company_name || result.ticker || company,
+                    probability: result.probability_180d,
+                    tier,
+                  }}
+                  history={history}
+                  benchmark={result.benchmark}
+                  percentile={result.percentile ?? result.benchmark?.percentile}
+                  relativeToAvg={result.relative_to_avg ?? result.benchmark?.relative_to_avg}
+                  onClear={() => setHistory([])}
+                />
               )}
+
+              <h4>Top drivers</h4>
+              <DriverImpact drivers={drivers} />
 
               <footer className="result-footer">
                 <span>As of filing date: {result.as_of_filing_date || "Not available"}</span>
