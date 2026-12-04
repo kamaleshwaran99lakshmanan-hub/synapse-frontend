@@ -187,6 +187,7 @@ try {
                   tier={tier}
                   filingDate={result.as_of_filing_date}
                   history={result.history}
+                  historyNote={result.history_note}
                   benchmark={result.benchmark}
                 />
               )}

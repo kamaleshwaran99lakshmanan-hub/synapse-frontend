@@ -55,10 +55,11 @@ type TrajectoryProps = {
   tier?: string;
   filingDate?: string | null;
   history?: unknown;
+  historyNote?: unknown;
   benchmark?: Benchmark | null;
 };
 
-export function RiskTrajectory({ probability, tier, filingDate, history, benchmark }: TrajectoryProps) {
+export function RiskTrajectory({ probability, tier, filingDate, history, historyNote, benchmark }: TrajectoryProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [active, setActive] = useState<number | null>(null);
@@ -215,6 +216,13 @@ export function RiskTrajectory({ probability, tier, filingDate, history, benchma
             }`
           : "Hover or tap a point for details."}
       </p>
+      {past.length > 0 && (
+        <p className="chart-note">
+          {typeof historyNote === "string" && historyNote
+            ? historyNote
+            : "Past quarters may be re-scored with the current model. They show a trend, not past accuracy."}
+        </p>
+      )}
       {past.length === 0 && (
         <p className="chart-note">Not enough filing history to show a trend, so only the current score is plotted.</p>
       )}
