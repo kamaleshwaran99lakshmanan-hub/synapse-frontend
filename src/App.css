@@ -107,18 +107,16 @@ form.login-form button:disabled { opacity: 0.6; cursor: wait; }
 .risk-high { --risk: var(--danger); --risk-soft: var(--danger-soft); }
 .risk-medium { --risk: var(--warn); --risk-soft: var(--warn-soft); }
 .risk-low { --risk: var(--ok); --risk-soft: var(--ok-soft); }
+.risk-unknown { --risk: var(--muted); --risk-soft: var(--border); }
 .result-score strong { color: var(--risk); }
-.result-score .badge { background: var(--risk-soft); color: var(--risk); }
-.risk-meter { height: 8px; margin-bottom: 24px; border-radius: 999px; background: var(--risk-soft); overflow: hidden; }
-.risk-meter span { display: block; height: 100%; background: var(--risk); }
+.result-card .badge { background: var(--risk-soft); color: var(--risk); }
 
 .result-card h4 { margin-bottom: 12px; }
-.signals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-.signal { padding: 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
-.signal-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px; }
-.signal-value { font-size: 22px; color: var(--text-h); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.chips .badge { background: var(--danger-soft); color: var(--danger); font-size: 13px; }
+.signal-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.warnings { list-style: none; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 14px; overflow-wrap: anywhere; }
+.drivers { list-style: none; margin: 0; padding: 0; }
+.drivers li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.result-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 
 .companies-split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 40px; }
 .category-column, .comparisons-section { min-width: 0; }

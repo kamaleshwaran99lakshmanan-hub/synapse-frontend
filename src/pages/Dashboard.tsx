@@ -11,6 +11,21 @@ import { useNavigate } from 'react-router-dom';
 
 const MAX_RETRIES = 6; // about a minute of waiting
 
+type Driver = { feature?: string; label?: string; direction?: string };
+
+const TIER_CLASS: Record<string, string> = {
+  Low: "risk-low",
+  Moderate: "risk-medium",
+  Elevated: "risk-medium",
+  High: "risk-high",
+};
+
+const DIRECTIONS: Record<string, { text: string; className: string }> = {
+  "increases risk": { text: "▲ Increases risk", className: "risk-high" },
+  "lowers risk": { text: "▼ Lowers risk", className: "risk-low" },
+};
+const UNKNOWN_DIRECTION = { text: "Direction unavailable", className: "risk-unknown" };
+
 export default function Dashboard() {
   const { name, logout } = useAuth();
   const navigate = useNavigate();
@@ -67,13 +82,18 @@ try {
   }
 
   if (!response.ok) {
+    // The ML engine explains its errors as { detail: { code, message } }
+    const body = await response.json().catch(() => null);
+    const message =
+      typeof body?.detail?.message === "string" ? body.detail.message : "";
     setLoading(false);
     setError(
-      response.status === 503
-        ? "The AI Engine did not start in time. Please try again."
-        : response.status === 404
-        ? `No data found for ${company}.`
-        : `Search failed (error ${response.status}). Please try again.`
+      message ||
+        (response.status === 503
+          ? "The AI Engine did not start in time. Please try again."
+          : response.status === 404
+          ? `No data found for ${company}.`
+          : `Search failed (error ${response.status}). Please try again.`)
     );
     return;
   }
@@ -90,12 +110,22 @@ try {
 }
 };
  
-  const riskClass =
-    result?.risk_assessment === "High Risk"
-      ? "risk-high"
-      : result?.risk_assessment === "Medium Risk"
-      ? "risk-medium"
-      : "risk-low";
+  const tier: string | undefined = TIER_CLASS[result?.risk_tier] ? result.risk_tier : undefined;
+  const riskClass = tier ? TIER_CLASS[tier] : "risk-unknown";
+  const probability = Number.isFinite(result?.probability_180d)
+    ? `${(result.probability_180d * 100).toFixed(1)}%`
+    : "N/A";
+  const drivers: Driver[] = Array.isArray(result?.top_drivers)
+    ? result.top_drivers.filter((d: Driver | null) => d?.label || d?.feature)
+    : [];
+
+  // Skip warnings about dashboard signals this card no longer displays
+  const warnings: string[] = Array.isArray(result?.warnings)
+    ? result.warnings.filter(
+        (w: unknown) =>
+          typeof w === "string" && !/^(Filing language|Fed rate|Nasdaq trend)/.test(w)
+      )
+    : [];
 
   return (
     <>
@@ -134,47 +164,49 @@ try {
             <section className={`card result-card ${riskClass}`}>
               <div className="result-header">
                 <div>
-                  <h2>{result.company_name}</h2>
-                  <p>FY: {result.fiscal_year_analyzed}</p>
+                  <h2>{result.company_name || result.ticker || "Unknown company"}</h2>
+                  {result.fiscal_year_analyzed && <p>FY: {result.fiscal_year_analyzed}</p>}
                 </div>
                 <div className="result-score">
-                  <strong>{(result.layoff_probability * 100).toFixed(1)}%</strong>
-                  <span className="badge">{result.risk_assessment}</span>
-                </div>
-              </div>
-
-              <div className="risk-meter" aria-hidden="true">
-                <span style={{ width: `${result.layoff_probability * 100}%` }} />
-              </div>
-
-              <h4>🧠 AI Intelligence Signals</h4>
-              <div className="signals-grid">
-                <div className="signal">
-                  <p className="signal-label">CEO Language Signals</p>
-                  <div className="chips">
-                    {Object.entries(
-                      (result.intelligence_signals.panic_word_frequencies || {}) as Record<string, number>
-                    ).map(([word, count]) => (
-                      <span key={word} className="badge">
-                        {word} × {count}
-                      </span>
-                    ))}
-                  </div>
-                  <p>
-                    Total occurrences: <strong>{result.intelligence_signals.ceo_panic_words}</strong>
+                  <p className="signal-label">
+                    6-month material restructuring / layoff risk
+                    <br />
+                    (SEC Form 8-K Item 2.05)
                   </p>
-                </div>
-                <div className="signal">
-                  <p className="signal-label">Macro Interest Rate</p>
-                  <strong className="signal-value">{result.intelligence_signals.fed_interest_rate}%</strong>
-                </div>
-                <div className="signal">
-                  <p className="signal-label">NDX Sector Contagion</p>
-                  <strong className="signal-value">
-                    {(result.intelligence_signals.nasdaq_trend * 100).toFixed(1)}%
-                  </strong>
+                  <strong>{probability}</strong>
+                  <span className="badge">{tier ? `${tier} risk tier` : "Risk tier unavailable"}</span>
                 </div>
               </div>
+
+              {warnings.length > 0 && (
+                <ul className="warnings" aria-label="Model warnings">
+                  {warnings.map((warning) => (
+                    <li key={warning}>⚠️ {warning}</li>
+                  ))}
+                </ul>
+              )}
+
+              <h4>Top drivers</h4>
+              {drivers.length > 0 ? (
+                <ul className="drivers">
+                  {drivers.map((driver, index) => {
+                    const direction = DIRECTIONS[driver.direction ?? ""] ?? UNKNOWN_DIRECTION;
+                    return (
+                      <li key={driver.feature ?? index}>
+                        <span>{driver.label || driver.feature}</span>
+                        <span className={`badge ${direction.className}`}>{direction.text}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p>Driver details are not available for this result.</p>
+              )}
+
+              <footer className="result-footer">
+                <span>As of filing date: {result.as_of_filing_date || "Not available"}</span>
+                <span>Model: {result.model_version || "Not available"}</span>
+              </footer>
             </section>
           )}
 
